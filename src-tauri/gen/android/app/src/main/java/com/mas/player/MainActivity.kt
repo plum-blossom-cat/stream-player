@@ -23,10 +23,12 @@ import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.io.File
 
 class MainActivity : TauriActivity() {
   private var webView: WebView? = null
@@ -37,6 +39,8 @@ class MainActivity : TauriActivity() {
   private var pipPlaying = false
   private var pipWidth = 16
   private var pipHeight = 9
+  // Whether a stream was playing when the activity last paused.
+  private var playingAtPause = false
 
   private val pipToggleAction = "com.mas.player.PIP_TOGGLE"
   private val pipReceiver = object : BroadcastReceiver() {
@@ -159,12 +163,20 @@ class MainActivity : TauriActivity() {
   // WryActivity pauses the WebView (and with it, every video) in onPause. Entering PiP
   // also pauses the activity, so undo that and keep the stream going.
   override fun onPause() {
-    val keepPlaying = isInPictureInPictureMode && pipPlaying
+    playingAtPause = pipPlaying
     super.onPause()
-    if (isInPictureInPictureMode) {
-      webView?.onResume()
-      if (keepPlaying) js("window.__streamPlayerPipResume && window.__streamPlayerPipResume()")
-    }
+    if (isInPictureInPictureMode) keepPlayingInPip()
+  }
+
+  private fun keepPlayingInPip() {
+    webView?.onResume()
+    if (playingAtPause) js("window.__streamPlayerPipResume && window.__streamPlayerPipResume()")
+    playingAtPause = false
+  }
+
+  override fun onResume() {
+    super.onResume()
+    playingAtPause = false
   }
 
   override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -176,6 +188,8 @@ class MainActivity : TauriActivity() {
           it.setMargins(0, 0, 0, 0)
           view.layoutParams = it
         }
+        // Auto-enter (Android 12+) can report PiP only after onPause, so resume here as well.
+        keepPlayingInPip()
       } else {
         ViewCompat.requestApplyInsets(view)
       }
@@ -224,6 +238,23 @@ class MainActivity : TauriActivity() {
       }
       if (canPip()) pipParams()?.let { runCatching { setPictureInPictureParams(it) } }
     }
+
+    /**
+     * Open Android's installer for the update that updater.rs downloaded and verified.
+     * The path is fixed, so the page can't have anything else installed.
+     */
+    @JavascriptInterface
+    fun installUpdate(): Boolean = runCatching {
+      val apk = File(cacheDir, "updates/update.apk")
+      if (!apk.isFile) return false
+      val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", apk)
+      startActivity(
+        Intent(Intent.ACTION_VIEW)
+          .setDataAndType(uri, "application/vnd.android.package-archive")
+          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      )
+      true
+    }.getOrDefault(false)
 
     @JavascriptInterface
     fun enterPip() = runOnUiThread { this@MainActivity.enterPip() }

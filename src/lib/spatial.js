@@ -22,7 +22,9 @@ function visible(el) {
   const rect = el.getBoundingClientRect();
   if (rect.width < 2 || rect.height < 2) return false;
   const style = getComputedStyle(el);
-  return style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity) > 0.05;
+  if (style.visibility === "hidden" || style.display === "none") return false;
+  // The seek bar's input is transparent on purpose, laid over the drawn track.
+  return el.type === "range" || Number(style.opacity) > 0.05;
 }
 
 function candidates() {

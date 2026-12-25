@@ -64,6 +64,16 @@ On TV, use the remote: the D-pad moves between buttons, **OK** selects (on a tex
 
 The app uses Android's system WebView. On old devices whose WebView is no longer updated, playback still works but a few layout details may look slightly off.
 
+## Updates
+
+The app looks for a new [release](https://github.com/plum-blossom-cat/stream-player/releases) when it opens and shows a notice if there is one. Update from **Settings, App updates**; you can turn the check off there too.
+
+- **Windows:** downloads the new exe, puts it in place of the old one and restarts.
+- **Android:** downloads the right APK and opens Android's installer. The first time, Android asks you to allow installs from Stream Player.
+- **macOS:** opens the release page, where you download the new `.dmg`.
+
+Downloads come only from this repository and must match the SHA-256 checksum GitHub lists for the file. Versions up to 2.0.5 don't have the updater, so install the next one by hand.
+
 ## Build it yourself
 
 ### 1. Install the tools (once)

@@ -7,6 +7,7 @@ const defaults = {
   rememberVolume: true,
   rememberAudio: true,
   autoHideControls: true,
+  checkUpdates: true,
 };
 
 function read() {

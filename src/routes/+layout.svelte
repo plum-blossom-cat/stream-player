@@ -2,6 +2,7 @@
   import "@fontsource-variable/archivo/wdth.css";
   import "../app.css";
   import { onMount } from "svelte";
+  import { goto } from "$app/navigation";
   import { isTauri, isAndroid, isTv } from "$lib";
   import { enableSpatialNavigation } from "$lib/spatial.js";
   import TitleBar from "$lib/components/TitleBar.svelte";
@@ -10,6 +11,7 @@
   import Toasts from "$lib/components/Toasts.svelte";
   import PlayerStage from "$lib/components/PlayerStage.svelte";
   import { player } from "$lib/player/player.svelte.js";
+  import { checkAtLaunch } from "$lib/update.svelte.js";
   import { applyTheme } from "$lib/settings.svelte.js";
 
   let { children } = $props();
@@ -18,6 +20,8 @@
   applyTheme();
 
   onMount(async () => {
+    checkAtLaunch(() => goto("/settings"));
+
     if (!import.meta.env.DEV) {
       document.addEventListener("keydown", (event) => {
         if (event.key === "F5" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r")) {

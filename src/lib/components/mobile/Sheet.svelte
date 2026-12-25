@@ -14,6 +14,49 @@
     return { destroy: () => node.remove() };
   }
 
+  let dragY = $state(0);
+  let dragStart = null;
+
+  function onDragStart(event) {
+    if (event.target.closest("button")) return;
+    dragStart = { y: event.clientY, time: performance.now() };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function onDragMove(event) {
+    if (dragStart) dragY = Math.max(0, event.clientY - dragStart.y);
+  }
+
+  // Pulling the sheet down, or a quick flick, closes it like any native sheet.
+  function onDragEnd(event) {
+    if (!dragStart) return;
+    const speed = dragY / Math.max(1, performance.now() - dragStart.time);
+    dragStart = null;
+    if (event.type === "pointerup" && (dragY > 110 || (dragY > 24 && speed > 0.5))) onclose();
+    else dragY = 0;
+  }
+
+  /** Move focus into the sheet so keyboards and screen readers start there. */
+  function takeFocus(node) {
+    const before = document.activeElement;
+    node.focus({ preventScroll: true });
+    return {
+      destroy() {
+        if (before instanceof HTMLElement && before.isConnected && document.activeElement === document.body) {
+          before.focus({ preventScroll: true });
+        }
+      },
+    };
+  }
+
+  function onKeydown(event) {
+    if (event.key === "Escape" && open) onclose();
+  }
+
+  $effect(() => {
+    if (open) dragY = 0;
+  });
+
   // Register with the sheet stack so Android Back closes this sheet first.
   $effect(() => {
     if (!open) return;
@@ -26,10 +69,13 @@
   });
 </script>
 
+<svelte:window onkeydown={onKeydown} />
+
 {#if open}
 <div class="m-sheet-root" use:portal>
   <div class="backdrop" onclick={onclose} aria-hidden="true" transition:fade={{ duration: 160 }}></div>
-  <div class="sheet" role="dialog" aria-modal="true" aria-label={title} transition:fly={{ y: 420, duration: 260, easing: cubicOut }}>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" use:takeFocus style:transform={dragY ? `translateY(${dragY}px)` : null} transition:fly={{ y: 420, duration: 260, easing: cubicOut }}>
+    <div class="handle" role="presentation" onpointerdown={onDragStart} onpointermove={onDragMove} onpointerup={onDragEnd} onpointercancel={onDragEnd}>
     <div class="grip" aria-hidden="true"></div>
     <header>
       <h2>{title}</h2>
@@ -37,6 +83,7 @@
         <Icon name="close" size={20} />
       </button>
     </header>
+    </div>
     <div class="body">
       {@render children()}
     </div>
@@ -68,6 +115,15 @@
     background: var(--m-panel);
     border-top: 1px solid var(--m-line);
     box-shadow: 0 -20px 60px rgb(0 0 0 / 0.6);
+  }
+
+  .sheet:focus {
+    outline: none;
+  }
+
+  .handle {
+    flex: none;
+    touch-action: none;
   }
 
   .grip {

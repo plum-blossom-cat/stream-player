@@ -1,6 +1,7 @@
 import JSON5 from "json5";
 import parseCurl from "parse-curl";
 import { createId } from "$lib";
+import { normalizeKeyMaterial } from "$lib/player/clearkey.js";
 
 /** @type {StreamFormData} */
 export const DEFAULT_STREAM = {
@@ -126,6 +127,16 @@ export function formatLabel(stream) {
 }
 
 /**
+ * Headers the HTTP client has to set itself. Copied from a browser they break
+ * playback: a fixed Range returns the same bytes for every segment, and an
+ * explicit Accept-Encoding turns off decompression.
+ * @param {string} name lowercase
+ */
+export function isManagedHeader(name) {
+  return /^(host|connection|content-length|transfer-encoding|te|accept-encoding|range|if-.+)$/.test(name);
+}
+
+/**
  * Understand pasted cURL commands and "url|key=value&..." NS Player style links.
  * Returns the fields to merge into the form, or null when the paste is a plain URL.
  * @param {string} text
@@ -135,10 +146,12 @@ export function parsePastedStream(text) {
   const pasted = cleanUrl(text);
 
   if (/^curl\s/i.test(pasted)) {
-    const parsed = parseCurl(pasted);
+    // Not the cleaned text: that drops the closing quote of the last argument.
+    const parsed = parseCurl(String(text).trim());
     if (!parsed?.url) throw new Error("Couldn't find a URL in that cURL command. Copy it as cURL (bash).");
     /** @type {Partial<StreamFormData>} */
-    const fields = { streamUrl: cleanUrl(parsed.url), requestHeaders: "" };
+    // A cURL command is the whole request, so headers left from the previous stream go.
+    const fields = { streamUrl: cleanUrl(parsed.url), requestHeaders: "", cookie: "", origin: "", referer: "", userAgent: "" };
     const extra = [];
     for (const key in parsed.header || {}) {
       const name = key.trim().toLowerCase();
@@ -147,7 +160,7 @@ export function parsePastedStream(text) {
       else if (name === "origin") fields.origin = value;
       else if (name === "referer") fields.referer = value;
       else if (name === "user-agent") fields.userAgent = value;
-      else extra.push(`${key.trim()}: ${value}`);
+      else if (!isManagedHeader(name)) extra.push(`${key.trim()}: ${value}`);
     }
     fields.requestHeaders = extra.join("\n");
     return { fields, message: "Filled the URL and headers from your cURL command." };
@@ -225,19 +238,36 @@ export function splitInlineOptions(text) {
 }
 
 /**
- * Parse "kid:key" pairs separated by commas, spaces or new lines.
+ * Parse "kid:key" pairs separated by commas, spaces or new lines, or a ClearKey
+ * license in JSON ({"keys":[{"kid":…,"k":…}]}). Hex, UUID and base64 values are
+ * all returned as hex; anything else is dropped.
  * @param {string} text
  * @returns {Record<string, string>}
  */
 export function parseClearKeys(text = "") {
   const keys = {};
+  const add = (kid, key) => {
+    const id = normalizeKeyMaterial(kid);
+    const value = normalizeKeyMaterial(key);
+    if (id && value) keys[id] = value;
+  };
+
+  if (/^\s*\{/.test(text)) {
+    try {
+      const json = JSON5.parse(text);
+      if (Array.isArray(json.keys)) json.keys.forEach((k) => add(k.kid, k.k));
+      else Object.entries(json).forEach(([kid, key]) => add(kid, key));
+      return keys;
+    } catch {}
+  }
+
   text
     .split(/[\s,;]+/)
     .map((part) => part.trim())
     .filter(Boolean)
     .forEach((pair) => {
       const [kid, key] = pair.split(":").map((v) => v?.trim());
-      if (kid && key) keys[kid] = key;
+      add(kid, key);
     });
   return keys;
 }
@@ -250,6 +280,30 @@ export const STORAGE_KEYS = {
   playlists: "msp_saved_playlists",
   tempPlaylist: "msp_temp_playlist",
 };
+
+/*
+ * The playlist file opened last. Kept in memory because a large one doesn't fit
+ * in session storage (about 5 MB); storage only covers a page reload.
+ */
+let openedPlaylist = null;
+
+export function setOpenedPlaylist(playlist) {
+  openedPlaylist = playlist;
+  try {
+    sessionStorage.setItem(STORAGE_KEYS.tempPlaylist, JSON.stringify(playlist));
+  } catch {
+    sessionStorage.removeItem(STORAGE_KEYS.tempPlaylist);
+  }
+}
+
+export function getOpenedPlaylist() {
+  if (openedPlaylist) return openedPlaylist;
+  try {
+    return JSON.parse(sessionStorage.getItem(STORAGE_KEYS.tempPlaylist) || "null");
+  } catch {
+    return null;
+  }
+}
 
 const HISTORY_LIMIT = 24;
 

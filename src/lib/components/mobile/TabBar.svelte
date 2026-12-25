@@ -1,5 +1,6 @@
 <script>
   import { page } from "$app/state";
+  import { update } from "$lib/update.svelte.js";
   import Icon from "$lib/components/Icon.svelte";
 
   const tabs = [
@@ -9,13 +10,14 @@
     { label: "Settings", href: "/settings", icon: "sliders" },
   ];
 
+  const hasUpdate = $derived(["available", "ready"].includes(update.status));
   const isActive = (href) => (href === "/" ? page.url.pathname === "/" : page.url.pathname.startsWith(href));
 </script>
 
 <nav class="tabbar" aria-label="Main">
   {#each tabs as tab}
     <a href={tab.href} class:active={isActive(tab.href)} aria-current={isActive(tab.href) ? "page" : undefined}>
-      <span class="pill" aria-hidden="true"><Icon name={tab.icon} size={22} /></span>
+      <span class="pill" aria-hidden="true"><Icon name={tab.icon} size={22} />{#if tab.href === "/settings" && hasUpdate}<i class="dot"></i>{/if}</span>
       <span class="label">{tab.label}</span>
     </a>
   {/each}
@@ -30,7 +32,7 @@
     z-index: 60;
     display: flex;
     height: var(--m-tabbar);
-    background: #000;
+    background: var(--bg);
     border-top: 1px solid var(--m-line);
   }
 
@@ -45,7 +47,20 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  .dot {
+    position: absolute;
+    top: 3px;
+    right: 13px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--red);
+    border: 2px solid var(--bg);
+    box-sizing: content-box;
+  }
+
   .pill {
+    position: relative;
     display: grid;
     place-items: center;
     width: 56px;

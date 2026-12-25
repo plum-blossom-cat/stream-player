@@ -3,7 +3,7 @@
   import { goto } from "$app/navigation";
   import Icon from "$lib/components/Icon.svelte";
   import { createId, formatWhen, hostOf } from "$lib";
-  import { STORAGE_KEYS, loadList, saveList } from "$lib/stream.js";
+  import { STORAGE_KEYS, cleanUrl, loadList, saveList, setOpenedPlaylist } from "$lib/stream.js";
   import { parseM3U } from "$lib/m3uParser.js";
   import { showToast } from "$lib/toast.svelte.js";
   import { viewport } from "$lib/viewport.svelte.js";
@@ -24,7 +24,7 @@
 
   function add(event) {
     event.preventDefault();
-    const link = url.trim();
+    const link = cleanUrl(url);
     try {
       const parsed = new URL(link);
       if (!/^https?:$/.test(parsed.protocol)) throw new Error();
@@ -46,9 +46,16 @@
   }
 
   function remove(item) {
+    const before = $state.snapshot(playlists);
     playlists = playlists.filter((p) => p.id !== item.id);
     saveList(STORAGE_KEYS.playlists, playlists);
-    showToast(`Removed “${item.name}”.`);
+    showToast(`Removed “${item.name}”.`, "info", {
+      label: "Undo",
+      run: () => {
+        saveList(STORAGE_KEYS.playlists, before);
+        playlists = before;
+      },
+    });
   }
 
   /** @param {File} file */
@@ -61,16 +68,13 @@
         showToast(`No channels found in ${file.name}. Check that it's an M3U playlist.`, "error");
         return;
       }
-      sessionStorage.setItem(
-        STORAGE_KEYS.tempPlaylist,
-        JSON.stringify({
-          id: "file",
-          name: file.name.replace(/\.(m3u8?|txt)$/i, "") || "Playlist file",
-          source: "file",
-          loadedAt: new Date().toISOString(),
-          channels,
-        })
-      );
+      setOpenedPlaylist({
+        id: "file",
+        name: file.name.replace(/\.(m3u8?|txt)$/i, "") || "Playlist file",
+        source: "file",
+        loadedAt: new Date().toISOString(),
+        channels,
+      });
       goto("/playlist/file");
     } catch (error) {
       showToast(`Couldn't read ${file.name}: ${error.message || error}`, "error");

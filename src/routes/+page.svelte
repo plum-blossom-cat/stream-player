@@ -411,7 +411,7 @@
         {#if isTv}
           Press OK on the field to type. In the player, OK pauses, left and right seek, Back closes.
         {:else if isAndroid}
-          In the player, tap to show the controls and double-tap for fullscreen.
+          In the player, tap to show or hide the controls. Double-tap either side to skip 10 seconds.
         {:else}
           In the player, F toggles fullscreen and Esc closes it.
         {/if}
@@ -1169,6 +1169,31 @@
 
   :global(.no-flex-gap) .dock-chips > * + * {
     margin-left: 8px;
+  }
+
+  /* Phone on its side: one row, so the bar doesn't take half the screen. */
+  @media (orientation: landscape) and (max-height: 480px) {
+    .dock {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      padding: 6px 12px;
+    }
+    .dock-row {
+      flex: 1;
+      min-width: 0;
+    }
+    .dock-chips {
+      margin: 0 0 0 10px;
+    }
+    .dock-error {
+      order: 3;
+      width: 100%;
+      margin-top: 4px;
+    }
+    .watch {
+      padding-bottom: 90px;
+    }
   }
 
   .done {

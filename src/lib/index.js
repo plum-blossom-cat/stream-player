@@ -8,7 +8,7 @@ export const isAndroid = typeof navigator !== "undefined" && /Android/i.test(nav
 
 /**
  * Bridge added by MainActivity.kt on Android (fullscreen, keep screen on, TV detection).
- * @type {{ isTv(): boolean, setFullscreen(on: boolean): void, setKeepScreenOn(on: boolean): void } | undefined}
+ * @type {{ isTv(): boolean, setFullscreen(on: boolean): void, setKeepScreenOn(on: boolean): void, installUpdate?(): boolean } | undefined}
  */
 export const androidHost = typeof window !== "undefined" ? window["StreamPlayerHost"] : undefined;
 

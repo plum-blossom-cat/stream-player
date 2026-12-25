@@ -1,6 +1,6 @@
 [package]
 name = "stream-player"
-version = "2.0.5"
+version = "2.0.6"
 description = "A Tauri App for online stream"
 authors = ["you"]
 edition = "2021"
@@ -22,6 +22,8 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+semver = "1"
+sha2 = "0.10"
 tauri-plugin-http = { version = "2", features = [
       "rustls-tls",
   "http2",

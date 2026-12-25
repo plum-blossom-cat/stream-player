@@ -1,5 +1,5 @@
 <script>
-  import { onMount, onDestroy, untrack } from "svelte";
+  import { onMount, onDestroy, untrack, tick as tickDom } from "svelte";
   import { fade } from "svelte/transition";
   import { goto } from "$app/navigation";
   import Icon from "$lib/components/Icon.svelte";
@@ -93,6 +93,12 @@
   let pipMode = $state(false);
   let videoSize = $state({ w: 16, h: 9 });
   let lastFullscreenChange = 0;
+  /** Closing the player while it's still starting must not leave listeners behind. */
+  let destroyed = false;
+  // Fingers get big buttons in the middle of the picture instead of a crowded bar.
+  const touchUi =
+    isPhoneApp || (!isTv && typeof window !== "undefined" && window.matchMedia("(hover: none) and (pointer: coarse)").matches);
+  let lastTap = { time: 0, side: 0 };
   let clickTimer;
   /** What had focus before the player opened, so Back on a TV lands there again. */
   const focusBefore = typeof document !== "undefined" ? document.activeElement : null;
@@ -164,6 +170,7 @@
     try {
       const result = await loadStream(shakaPlayer, stream, {
         audio: settings.rememberAudio ? loadAudioPreference() : null,
+        isCurrent: () => !destroyed && session === player.session,
       });
       if (session !== player.session) return;
       decryption = result.decryption;
@@ -172,7 +179,7 @@
       tick();
       await startPlayback();
     } catch (err) {
-      if (isInterruption(err) || session !== player.session) return;
+      if (destroyed || isInterruption(err) || session !== player.session) return;
       console.error(err);
       error = describeError(err, stream);
     } finally {
@@ -388,6 +395,14 @@
     seekTo(video.currentTime + delta);
   }
 
+  /** Skip with a visible confirmation, for taps that have no bar to look at. */
+  function skip(delta) {
+    if (!canSeek) return;
+    seekBy(delta);
+    flash(delta > 0 ? `Forward ${delta} s` : `Back ${-delta} s`);
+    wake();
+  }
+
   function goLive() {
     if (typeof shakaPlayer.goToLive === "function") shakaPlayer.goToLive();
     else seekTo(rangeEnd);
@@ -397,11 +412,15 @@
   function onScrubInput(event) {
     scrubbing = true;
     scrubValue = Number(event.currentTarget.value);
-    seekTo(scrubValue);
+    wake();
   }
 
+  // Seek once, on release: seeking on every step of a drag made the player drop
+  // its buffer and request new segments dozens of times.
   function onScrubEnd() {
+    if (!scrubbing) return;
     scrubbing = false;
+    seekTo(scrubValue);
   }
 
   function onSeekHover(event) {
@@ -487,7 +506,7 @@
     idle = false;
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
-      if (settings.autoHideControls && !paused && !menu && !overControls && !error && !loading) {
+      if (settings.autoHideControls && !paused && !menu && !overControls && !scrubbing && !error && !loading) {
         idle = true;
       }
     }, 2600);
@@ -498,18 +517,45 @@
     wake();
   }
 
-  function onSurfaceClick() {
+  function hideControls() {
+    if (paused || menu || error || loading) return;
+    clearTimeout(idleTimer);
+    idle = true;
+  }
+
+  /** Touch: a tap shows or hides the controls, a double tap on either side skips 10 s. */
+  function onSurfaceTap(event) {
+    const rect = stageEl.getBoundingClientRect();
+    const at = (event.clientX - rect.left) / rect.width;
+    const side = at < 0.36 ? -1 : at > 0.64 ? 1 : 0;
+    const now = performance.now();
+    const again = side !== 0 && side === lastTap.side && now - lastTap.time < 320;
+    lastTap = { time: now, side };
+    clearTimeout(clickTimer);
+    if (again && canSeek) {
+      skip(side * 10);
+      return;
+    }
+    // The press itself already brought hidden controls back.
+    if (!lastPointer.wasIdle) clickTimer = setTimeout(hideControls, 260);
+  }
+
+  function onSurfaceClick(event) {
     if (menu) {
       menu = null;
       return;
     }
-    // On touch screens the first tap only brings the controls back.
-    if (lastPointer.type === "touch" && lastPointer.wasIdle) return;
+    if (lastPointer.type === "touch") {
+      onSurfaceTap(event);
+      return;
+    }
     clearTimeout(clickTimer);
     clickTimer = setTimeout(togglePlay, 220);
   }
 
   function onSurfaceDoubleClick() {
+    // Phones have a fullscreen button; two quick taps there just show and hide the controls.
+    if (lastPointer.type === "touch" && (isPhoneApp || lastTap.side !== 0)) return;
     clearTimeout(clickTimer);
     toggleFullscreen();
   }
@@ -526,6 +572,8 @@
     if (isTyping(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
     const target = /** @type {HTMLElement} */ (event.target);
     const onRange = target instanceof HTMLInputElement && target.type === "range";
+    // The seek bar's own arrow-key step is a tenth of a second; use the 10 s jump.
+    const onSeek = onRange && !!target.closest(".seek");
     const onButton = target instanceof HTMLButtonElement;
     const key = event.key;
     // On TV, arrow keys on a focused control move between controls (see spatial.js).
@@ -589,16 +637,16 @@
           cycleAudio();
           return hasAudioChoice;
         case "ArrowLeft":
-          if (onRange || onControl) return false;
+          if (!onSeek && (onRange || onControl)) return false;
           seekBy(-10);
           return true;
         case "ArrowRight":
-          if (onRange || onControl) return false;
+          if (!onSeek && (onRange || onControl)) return false;
           seekBy(10);
           return true;
         case "ArrowUp":
         case "ArrowDown":
-          if (onRange || onControl) return false;
+          if ((onRange && !onSeek) || onControl) return false;
           if (isTv) {
             // TVs set volume on the TV itself; up/down brings the controls into reach.
             wake();
@@ -656,6 +704,11 @@
     if (androidPip) androidHost.setPipState(!paused && !error, videoSize.w, videoSize.h);
   });
 
+  // A TV remote needs something focused to press OK on.
+  $effect(() => {
+    if (isTv && error) tickDom().then(() => stageEl?.querySelector(".error-actions .btn")?.focus());
+  });
+
   $effect(() => {
     if (paused || menu || error) {
       idle = false;
@@ -686,7 +739,13 @@
       shakaPlayer.addEventListener(name, refreshTracks);
     }
 
-    await shakaPlayer.attach(video);
+    try {
+      await shakaPlayer.attach(video);
+    } catch (err) {
+      if (!destroyed) error = describeError(err, player.stream);
+      return;
+    }
+    if (destroyed) return;
 
     video.muted = settings.playMuted;
     if (settings.rememberVolume) {
@@ -697,12 +756,18 @@
     }
     onVolumeChange();
 
-    unwatchFullscreen = await watchFullscreen((fullscreen) => {
+    const unwatch = await watchFullscreen((fullscreen) => {
       if (fullscreen !== player.fullscreen) {
         player.fullscreen = fullscreen;
         lastFullscreenChange = performance.now();
       }
     });
+
+    if (destroyed) {
+      unwatch();
+      return;
+    }
+    unwatchFullscreen = unwatch;
 
     tickTimer = setInterval(tick, 250);
     window.addEventListener("keydown", onKeydown, true);
@@ -732,6 +797,7 @@
   });
 
   onDestroy(() => {
+    destroyed = true;
     clearInterval(tickTimer);
     clearTimeout(idleTimer);
     clearTimeout(clickTimer);
@@ -761,6 +827,7 @@
   class:fullscreen={player.fullscreen}
   class:pip={pipMode}
   class:idle
+  class:touch={touchUi}
   bind:this={stageEl}
   onpointermove={wake}
   onpointerdown={onStagePointerDown}
@@ -793,7 +860,29 @@
     </div>
   {/if}
 
-  {#if paused && !loading && !error}
+  {#if touchUi && !error}
+    <div class="transport chrome" role="group" aria-label="Playback">
+      {#if hasQueue}
+        <button onclick={() => stepQueue(-1)} aria-label="Previous channel"><Icon name="prev" size={24} /></button>
+      {/if}
+      {#if canSeek}
+        <button class="skip" onclick={() => skip(-10)} aria-label="Back 10 seconds">
+          <Icon name="back10" size={32} /><span class="num" aria-hidden="true">10</span>
+        </button>
+      {/if}
+      <button class="main" class:waiting={loading} onclick={togglePlay} aria-label={paused ? "Play" : "Pause"}>
+        <Icon name={paused ? "play" : "pause"} size={32} />
+      </button>
+      {#if canSeek}
+        <button class="skip" onclick={() => skip(10)} aria-label="Forward 10 seconds">
+          <Icon name="fwd10" size={32} /><span class="num" aria-hidden="true">10</span>
+        </button>
+      {/if}
+      {#if hasQueue}
+        <button onclick={() => stepQueue(1)} aria-label="Next channel"><Icon name="next" size={24} /></button>
+      {/if}
+    </div>
+  {:else if paused && !loading && !error}
     <button class="big-play" onclick={togglePlay} aria-label="Play" transition:fade={{ duration: 120 }}>
       <Icon name="play" size={34} />
     </button>
@@ -884,11 +973,13 @@
     {/if}
 
     <div class="bar">
-      <button class="ctl" onclick={togglePlay} aria-label={paused ? "Play" : "Pause"} title={paused ? "Play (K)" : "Pause (K)"}>
-        <Icon name={paused ? "play" : "pause"} size={22} />
-      </button>
+      {#if !touchUi}
+        <button class="ctl" onclick={togglePlay} aria-label={paused ? "Play" : "Pause"} title={paused ? "Play (K)" : "Pause (K)"}>
+          <Icon name={paused ? "play" : "pause"} size={22} />
+        </button>
+      {/if}
 
-      {#if hasQueue}
+      {#if hasQueue && !touchUi}
         <button class="ctl" onclick={() => stepQueue(-1)} aria-label="Previous channel" title="Previous channel (P)">
           <Icon name="prev" size={20} />
         </button>
@@ -988,7 +1079,7 @@
                 </button>
               {/if}
               <button role="menuitemcheckbox" aria-checked={showStats} onclick={() => { showStats = !showStats; menu = null; }}>
-                <span>Stream stats</span><span class="val">{showStats ? "On" : "Off"}</span><span class="kbd">I</span>
+                <span>Stream stats</span><span class="val">{showStats ? "On" : "Off"}</span>{#if !isAndroid}<span class="kbd">I</span>{/if}
               </button>
             {:else}
               <button class="menu-back" onclick={() => (menu = "root")}>
@@ -1683,6 +1774,141 @@
     background: rgb(255 255 255 / 0.08);
     border-color: rgb(255 255 255 / 0.16);
     color: var(--c-ink);
+  }
+
+  /* ---------- Touch: transport in the middle, larger targets ---------- */
+  .transport {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+
+  .transport button {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    margin: 0 7px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: rgb(0 0 0 / 0.46);
+    color: #fff;
+    pointer-events: auto;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .transport button:active {
+    background: rgb(255 255 255 / 0.22);
+  }
+
+  .transport .main {
+    width: 72px;
+    height: 72px;
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  .transport .main:active {
+    background: var(--accent-press);
+  }
+
+  /* The loading meter takes this spot while a stream starts or buffers. */
+  .transport .main.waiting {
+    visibility: hidden;
+  }
+
+  .transport .skip span {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -46%);
+    font-size: 10.5px;
+    font-weight: 760;
+    line-height: 1;
+  }
+
+  .stage.idle .transport button {
+    pointer-events: none;
+  }
+
+  .stage.touch .ctl {
+    width: 46px;
+    height: 46px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* The bars fade out over the picture; taps on the fade belong to the picture. */
+  .stage.touch .top,
+  .stage.touch .bottom {
+    pointer-events: none;
+  }
+
+  .stage.touch:not(.idle) .top > .close,
+  .stage.touch:not(.idle) .bottom > :global(*) {
+    pointer-events: auto;
+  }
+
+  .stage.touch .volume-range {
+    display: none;
+  }
+
+  .stage.touch .volume {
+    margin-left: 0;
+  }
+
+  .stage.touch .menu button {
+    height: 46px;
+    font-size: 15px;
+  }
+
+  .stage.touch .menu button.two-line {
+    height: auto;
+    min-height: 50px;
+  }
+
+  .stage.touch .seek {
+    height: 32px;
+    margin-bottom: 0;
+  }
+
+  .stage.touch .thumb {
+    transform: scale(1);
+  }
+
+  /* Landscape phones: keep controls clear of the camera cutout and rounded corners. */
+  @media (orientation: landscape) and (max-height: 540px) {
+    .stage.touch .top {
+      padding: 14px 32px 36px 40px;
+    }
+    .stage.touch .bottom {
+      padding: 32px 32px 8px;
+    }
+    .stage.touch .menu {
+      max-height: calc(100vh - 90px);
+    }
+    .stage.touch .stats {
+      left: 40px;
+      top: 76px;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .stage.touch .ctl {
+      width: 42px;
+    }
+    .stage.touch .time .dim {
+      display: none;
+    }
+    .transport button {
+      width: 48px;
+      height: 48px;
+      margin: 0 5px;
+    }
   }
 
   /* TVs set volume on the TV; the slider would also swallow left/right on the remote. */

@@ -4,7 +4,7 @@
   import { goto } from "$app/navigation";
   import Icon from "$lib/components/Icon.svelte";
   import { fetchText, hostOf } from "$lib";
-  import { STORAGE_KEYS, loadList } from "$lib/stream.js";
+  import { STORAGE_KEYS, getOpenedPlaylist, loadList } from "$lib/stream.js";
   import { parseM3U } from "$lib/m3uParser.js";
   import { openPlayer, player } from "$lib/player/player.svelte.js";
   import { showToast } from "$lib/toast.svelte.js";
@@ -14,7 +14,7 @@
 
   let playlist = $state(null);
   /** @type {any[]} */
-  let channels = $state([]);
+  let channels = $state.raw([]); // lists can hold tens of thousands; nothing edits them
   let loading = $state(false);
   let loadError = $state("");
   let query = $state("");
@@ -63,15 +63,14 @@
   }
 
   function loadFile() {
-    try {
-      const temp = JSON.parse(sessionStorage.getItem(STORAGE_KEYS.tempPlaylist) || "null");
-      if (!temp || !Array.isArray(temp.channels)) throw new Error();
-      playlist = temp;
-      channels = temp.channels;
-    } catch {
+    const opened = getOpenedPlaylist();
+    if (!Array.isArray(opened?.channels)) {
       showToast("Open the playlist file again from Playlists.", "error");
       goto("/playlist");
+      return;
     }
+    playlist = { id: opened.id, name: opened.name };
+    channels = opened.channels;
   }
 
   function reload() {
@@ -165,6 +164,12 @@
     </div>
   {/if}
 
+  {#if loading && !channels.length}
+    <div class="ch-grid" aria-hidden="true">
+      {#each { length: 8 } as _}<div class="ch-skeleton"><span class="ch-logo"></span><i></i></div>{/each}
+    </div>
+  {/if}
+
   {#if channels.length}
     <div class="ch-filters">
       <div class="ch-search">
@@ -188,7 +193,7 @@
       <ul class="ch-grid">
         {#each visible as channel (channel.id)}
           <li>
-            <button class="ch-tile" class:current={player.open && player.title === channel.name} onclick={() => play(channel)}>
+            <button class="ch-tile" class:current={player.lastUrl === channel.stream.streamUrl} onclick={() => play(channel)}>
               <span class="ch-logo">
                 {#if channel.logo}
                   <img src={channel.logo} alt="" loading="lazy" decoding="async" onerror={(e) => e.currentTarget.remove()} />
@@ -269,7 +274,7 @@
       <ul class="grid">
         {#each visible as channel (channel.id)}
           <li>
-            <button class="tile" class:current={player.open && player.title === channel.name} onclick={() => play(channel)}>
+            <button class="tile" class:current={player.lastUrl === channel.stream.streamUrl} onclick={() => play(channel)}>
               <span class="logo">
                 {#if channel.logo}
                   <img src={channel.logo} alt="" loading="lazy" decoding="async" onerror={(e) => e.currentTarget.remove()} />
@@ -646,6 +651,38 @@
     border: 1px solid var(--m-line);
     background: var(--m-panel);
     overflow: hidden;
+  }
+
+  /* A phone on its side, or a wider window: more, smaller tiles. */
+  @media (min-width: 600px) {
+    .ch-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .ch-logo {
+      height: calc((100vw - 68px) / 4 * 0.625);
+    }
+  }
+
+  .ch-skeleton {
+    animation: ch-wait 1.2s ease-in-out infinite alternate;
+  }
+
+  .ch-skeleton .ch-logo {
+    display: block;
+  }
+
+  .ch-skeleton i {
+    display: block;
+    width: 60%;
+    height: 12px;
+    border-radius: 6px;
+    background: var(--m-raised);
+  }
+
+  @keyframes ch-wait {
+    from {
+      opacity: 0.45;
+    }
   }
 
   .ch-tile:active .ch-logo {

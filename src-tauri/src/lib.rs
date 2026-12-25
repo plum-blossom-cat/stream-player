@@ -1,3 +1,5 @@
+mod updater;
+
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
 async fn show_main_window(window: tauri::Window) {
@@ -12,7 +14,17 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
         //.plugin(tauri_plugin_cors_fetch::init())
-        .invoke_handler(tauri::generate_handler![show_main_window])
+        .manage(updater::Updater::default())
+        .setup(|_app| {
+            updater::clean_up();
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            show_main_window,
+            updater::check_update,
+            updater::download_update,
+            updater::apply_update
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

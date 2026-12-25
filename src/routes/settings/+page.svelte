@@ -1,9 +1,10 @@
 <script>
   import { settings, updateSettings } from "$lib/settings.svelte.js";
-  import { STORAGE_KEYS, saveList } from "$lib/stream.js";
+  import { STORAGE_KEYS, loadList, saveList } from "$lib/stream.js";
   import { showToast } from "$lib/toast.svelte.js";
   import { clearAudioPreference } from "$lib/player/audio.js";
-  import { isAndroid } from "$lib";
+  import { isAndroid, isTauri } from "$lib";
+  import UpdateCard from "$lib/components/UpdateCard.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import { viewport } from "$lib/viewport.svelte.js";
 
@@ -41,8 +42,13 @@
   ];
 
   function clearHistory() {
+    const before = loadList(STORAGE_KEYS.history);
+    if (!before.length) {
+      showToast("History is already empty.");
+      return;
+    }
     saveList(STORAGE_KEYS.history, []);
-    showToast("History cleared.");
+    showToast("History cleared.", "info", { label: "Undo", run: () => saveList(STORAGE_KEYS.history, before) });
   }
 </script>
 
@@ -81,6 +87,21 @@
       </label>
     {/each}
   </div>
+
+  {#if isTauri}
+    <h2 class="m-h2">App updates</h2>
+    <div class="m-group">
+      <UpdateCard phone />
+      <label class="m-row auto-check">
+        <span class="m-tile" aria-hidden="true"><Icon name="refresh" size={20} /></span>
+        <span class="m-row-text">
+          <span class="m-row-title wrap">Check when the app opens</span>
+          <span class="m-row-meta"><span class="note-m">Nothing installs without asking you.</span></span>
+        </span>
+        <input type="checkbox" class="switch" checked={settings.checkUpdates} onchange={(e) => setToggle("checkUpdates", e.currentTarget.checked)} />
+      </label>
+    </div>
+  {/if}
 
   <h2 class="m-h2">Data</h2>
   <div class="m-group">
@@ -165,6 +186,20 @@
       <input type="checkbox" class="switch" checked={settings.autoHideControls} onchange={(e) => updateSettings({ autoHideControls: e.currentTarget.checked })} />
     </label>
   </section>
+
+  {#if isTauri}
+    <section class="block" aria-labelledby="updates">
+      <h2 id="updates" class="section-title">App updates</h2>
+      <UpdateCard />
+      <label class="setting">
+        <div>
+          <p class="label">Check when the app opens</p>
+          <p class="note">You'll see a notice when there's a new version. Nothing installs without asking you.</p>
+        </div>
+        <input type="checkbox" class="switch" checked={settings.checkUpdates} onchange={(e) => updateSettings({ checkUpdates: e.currentTarget.checked })} />
+      </label>
+    </section>
+  {/if}
 
   <!-- Remotes and touch screens have their own controls; the list is for keyboards. -->
   <section class="block" class:hidden={isAndroid} aria-labelledby="keys">

@@ -66,9 +66,16 @@
   }
 
   function remove(item) {
+    const before = $state.snapshot(saved);
     saved = saved.filter((i) => i.id !== item.id);
     saveList(STORAGE_KEYS.saved, saved);
-    showToast(`Deleted “${item.name}”.`);
+    showToast(`Deleted “${item.name}”.`, "info", {
+      label: "Undo",
+      run: () => {
+        saveList(STORAGE_KEYS.saved, before);
+        saved = before;
+      },
+    });
   }
 
   function keep(item) {
@@ -85,9 +92,16 @@
   }
 
   function clearHistory() {
+    const before = $state.snapshot(history);
     history = [];
     saveList(STORAGE_KEYS.history, []);
-    showToast("History cleared.");
+    showToast("History cleared.", "info", {
+      label: "Undo",
+      run: () => {
+        saveList(STORAGE_KEYS.history, before);
+        history = before;
+      },
+    });
   }
 </script>
 

@@ -76,7 +76,7 @@ const bytesToBase64Url = (bytes) =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
 /** Accept a 32-character hex value, a UUID, or base64 / base64url. */
-function normalizeKeyMaterial(value) {
+export function normalizeKeyMaterial(value) {
   let v = String(value || "").trim();
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) v = v.replace(/-/g, "");
   if (/^[0-9a-f]{32}$/i.test(v)) return v.toLowerCase();

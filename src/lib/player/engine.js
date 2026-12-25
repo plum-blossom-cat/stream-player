@@ -3,7 +3,7 @@ import shaka from "shaka-player/dist/shaka-player.compiled.js";
 import JSON5 from "json5";
 import { isTauri, parseHeaders, hostOf } from "$lib";
 import { TauriFetchLoader } from "$lib/TauriFetchLoader.js";
-import { detectFormat, parseClearKeys } from "$lib/stream.js";
+import { detectFormat, isManagedHeader, parseClearKeys } from "$lib/stream.js";
 import { SoftwareClearKey, hasNativeClearKey, softwareClearKeyForced } from "$lib/player/clearkey.js";
 
 export { shaka };
@@ -37,6 +37,7 @@ export function installShaka() {
 /** @param {StreamFormData} stream */
 function buildHeaders(stream) {
   const extra = parseHeaders(stream.requestHeaders);
+  for (const name of Object.keys(extra)) if (isManagedHeader(name)) delete extra[name];
 
   // Browsers silently drop these, and adding them can break CORS preflight.
   if (!isTauri) return extra;
@@ -81,8 +82,9 @@ function buildDrmConfig(stream) {
  * Configure the player for this stream and load it.
  * @param {any} player shaka.Player
  * @param {StreamFormData} stream
- * @param {{ audio?: { language: string, label: string } | null }} [options]
+ * @param {{ audio?: { language: string, label: string } | null, isCurrent?: () => boolean }} [options]
  *   audio: the audio the viewer picked last time, used when the stream offers it
+ *   isCurrent: false once another stream was asked for, so a slow start can't replace it
  * @returns {Promise<{ kind: string, decryption: "app" | "system" | null }>}
  */
 export async function loadStream(player, stream, options = {}) {
@@ -122,6 +124,7 @@ export async function loadStream(player, stream, options = {}) {
     (stream.drmScheme === "clearkey_inline" && Object.keys(parseClearKeys(stream.clearKey)).length > 0) ||
     (stream.drmScheme === "org.w3.clearkey" && !!stream.licenseUrl.trim());
   const inApp = isClearKey && (softwareClearKeyForced() || !(await hasNativeClearKey()));
+  if (options.isCurrent && !options.isCurrent()) return { kind, decryption: null };
 
   const drm = inApp ? null : buildDrmConfig(stream);
   if (drm) player.configure({ drm });

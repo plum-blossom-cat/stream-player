@@ -1,5 +1,5 @@
 <script>
-  import { toasts } from "$lib/toast.svelte.js";
+  import { toasts, dismissToast } from "$lib/toast.svelte.js";
   import { flip } from "svelte/animate";
   import { fade, fly } from "svelte/transition";
 </script>
@@ -13,7 +13,10 @@
       out:fade={{ duration: 160 }}
       animate:flip={{ duration: 200 }}
     >
-      {toast.message}
+      <span>{toast.message}</span>
+      {#if toast.action}
+        <button onclick={() => { toast.action.run(); dismissToast(toast.id); }}>{toast.action.label}</button>
+      {/if}
     </div>
   {/each}
 </div>
@@ -34,6 +37,8 @@
   }
 
   .toast {
+    display: flex;
+    align-items: center;
     max-width: 100%;
     padding: 10px 16px;
     border-radius: 10px;
@@ -45,6 +50,19 @@
     box-shadow: var(--shadow-pop);
     border-left: 3px solid var(--accent);
     pointer-events: auto;
+  }
+
+  .toast button {
+    flex: none;
+    min-height: 32px;
+    margin: -4px -8px -4px 12px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: 13px;
+    font-weight: 700;
   }
 
   .toast.error {

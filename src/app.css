@@ -659,6 +659,12 @@ select.input option {
   --m-tile: #1a1b1f;
 }
 
+@media (orientation: landscape) and (max-height: 480px) {
+  :root {
+    --m-tabbar: 54px;
+  }
+}
+
 /* Light theme: tiles need their own tint, since raised and surface are both white. */
 :root[data-theme="light"] {
   --m-tile: #eceef2;

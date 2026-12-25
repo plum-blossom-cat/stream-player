@@ -48,14 +48,6 @@ const stripQuotes = (value = "") => {
   return trimmed;
 };
 
-const decodeSafe = (value = "") => {
-  try {
-    return decodeURIComponent(value.replace(/\+/g, "%20"));
-  } catch (error) {
-    return value;
-  }
-};
-
 const toHeaderLine = (key, value) => `${key.trim()}: ${String(value ?? "").trim()}`;
 
 const appendHeader = (state, key, value) => {
@@ -86,22 +78,38 @@ const parseCommaValue = (line = "") => {
   let quote = null;
   let commaIndex = -1;
 
-  for (let index = 0; index < line.length; index += 1) {
+  // The title starts at the first comma after the last key="value" attribute.
+  // Taking the last comma cut titles short ("BBC News, London" became "London").
+  let start = 0;
+  for (const attr of line.matchAll(/[A-Za-z0-9_:\-.]+=("[^"]*"|'[^']*')/g)) start = attr.index + attr[0].length;
+
+  for (let index = start; index < line.length; index += 1) {
     const char = line[index];
     const previous = line[index - 1];
 
-    if ((char === '"' || char === "'") && previous !== "\\") {
+    // An apostrophe inside a word ("Kid's TV") isn't a quote.
+    const opens = char === '"' || (char === "'" && (quote === "'" || previous === "="));
+    if (opens && previous !== "\\") {
       quote = quote === char ? null : quote || char;
       continue;
     }
 
     if (char === "," && !quote) {
       commaIndex = index;
+      break;
     }
   }
 
   if (commaIndex === -1) return { before: line, after: "" };
   return { before: line.slice(0, commaIndex), after: line.slice(commaIndex + 1).trim() };
+};
+
+/** A license URL means a server, so "clearkey" without inline keys is the server kind. */
+const useLicenseServer = (state, url) => {
+  state.stream.licenseUrl = url;
+  if (["none", "clearkey_inline"].includes(state.stream.drmScheme) && !state.stream.clearKey) {
+    state.stream.drmScheme = "org.w3.clearkey";
+  }
 };
 
 const parsePipeHeaders = (urlLine, state) => {
@@ -114,8 +122,9 @@ const parsePipeHeaders = (urlLine, state) => {
 
   const params = new URLSearchParams(rawHeaderText.trim());
   params.forEach((value, key) => {
-    const name = decodeSafe(key).trim().toLowerCase();
-    const val = decodeSafe(value).trim();
+    // URLSearchParams has decoded these already; decoding twice corrupts tokens.
+    const name = key.trim().toLowerCase();
+    const val = value.trim();
     // NS Player style DRM options, not HTTP headers.
     if (name === "drmscheme") {
       if (val.toLowerCase().includes("widevine")) state.stream.drmScheme = "com.widevine.alpha";
@@ -124,15 +133,14 @@ const parsePipeHeaders = (urlLine, state) => {
     }
     if (name === "drmlicense") {
       if (isUrl(val)) {
-        state.stream.licenseUrl = val;
-        if (state.stream.drmScheme === "none") state.stream.drmScheme = "org.w3.clearkey";
+        useLicenseServer(state, val);
       } else if (val.includes(":")) {
         state.stream.drmScheme = "clearkey_inline";
         state.stream.clearKey = val;
       }
       return;
     }
-    appendHeader(state, decodeSafe(key), decodeSafe(value));
+    appendHeader(state, key, value);
   });
   return rawUrl.trim();
 };
@@ -183,24 +191,31 @@ const parseKodiProp = (state, line) => {
 
   if (key.endsWith("license_type")) {
     const licenseType = value.toLowerCase();
-    if (licenseType.includes("clearkey")) state.stream.drmScheme = "clearkey_inline";
+    if (licenseType.includes("clearkey")) {
+      state.stream.drmScheme = state.stream.licenseUrl ? "org.w3.clearkey" : "clearkey_inline";
+    }
     if (licenseType.includes("widevine")) state.stream.drmScheme = "com.widevine.alpha";
     if (licenseType.includes("playready")) state.stream.drmScheme = "com.microsoft.playready";
   }
 
   if (key.endsWith("license_key")) {
-    if (value.includes(":")) {
+    // Check for a URL first: "https://…" contains a colon too, and used to be
+    // mistaken for a kid:key pair, which broke every Widevine playlist.
+    if (isUrl(value)) {
+      // Kodi format: url|headers|post data|response.
+      const [url, headers = ""] = value.split("|");
+      useLicenseServer(state, url.trim());
+      const lines = [];
+      new URLSearchParams(headers).forEach((val, name) => val && lines.push(toHeaderLine(name, val)));
+      if (lines.length) state.stream.licenseHeaders = lines.join("\n");
+    } else if (value.includes(":")) {
       state.stream.drmScheme = "clearkey_inline";
       state.stream.clearKey = value;
-    } else if (isUrl(value)) {
-      state.stream.licenseUrl = value;
-      if (state.stream.drmScheme === "none") state.stream.drmScheme = "org.w3.clearkey";
     }
   }
 
   if (key.endsWith("license_uri") || key.endsWith("license_url")) {
-    state.stream.licenseUrl = value;
-    if (state.stream.drmScheme === "none") state.stream.drmScheme = "org.w3.clearkey";
+    useLicenseServer(state, value);
   }
 
   if (key.endsWith("license_headers")) state.stream.licenseHeaders = collectHeaderLines(value);
@@ -278,7 +293,9 @@ export function parseM3U(input = "") {
       const value = line.replace(/^#EXTVLCOPT:/i, "");
       const separator = value.includes("=") ? "=" : ":";
       const index = value.indexOf(separator);
-      if (index !== -1) appendHeader(state, value.slice(0, index), value.slice(index + 1));
+      // Only http-* options are headers; the rest ("network-caching") tune VLC itself.
+      const option = value.slice(0, index).trim();
+      if (index !== -1 && HEADER_ALIASES[option.toLowerCase()]) appendHeader(state, option, value.slice(index + 1));
       continue;
     }
 

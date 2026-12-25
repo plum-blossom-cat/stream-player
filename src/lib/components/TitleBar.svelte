@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from "svelte";
   import { page } from "$app/state";
   import { isTauri, isMac, hasWindowChrome } from "$lib";
+  import { update } from "$lib/update.svelte.js";
   import Icon from "$lib/components/Icon.svelte";
   import Logo from "$lib/components/Logo.svelte";
   import { player, closePlayer } from "$lib/player/player.svelte.js";
@@ -49,6 +50,7 @@
       >
         <i class="led" aria-hidden="true"></i>
         {item.label}
+        {#if item.href === "/settings" && ["available", "ready"].includes(update.status)}<span class="new">Update</span>{/if}
       </a>
     {/each}
   </nav>
@@ -151,6 +153,15 @@
 
   nav a:focus-visible {
     outline-offset: -3px;
+  }
+
+  .new {
+    padding: 1px 6px;
+    border-radius: var(--r-xs);
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: 11px;
+    font-weight: 700;
   }
 
   .drag {
